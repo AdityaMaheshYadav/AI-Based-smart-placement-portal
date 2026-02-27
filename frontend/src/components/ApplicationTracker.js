@@ -8,8 +8,18 @@ function ApplicationTracker() {
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
   const [isAddingNew, setIsAddingNew] = useState(false);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [selectedApp, setSelectedApp] = useState(null);
   
   const [newApp, setNewApp] = useState({
+    company_name: "",
+    role: "",
+    location: "",
+    status: "applied",
+  });
+
+  const [editApp, setEditApp] = useState({
     company_name: "",
     role: "",
     location: "",
@@ -91,6 +101,36 @@ function ApplicationTracker() {
       selected: "✅",
     };
     return icons[status] || "📄";
+  };
+
+  const handleViewDetails = (app) => {
+    setSelectedApp(app);
+    setShowDetailsModal(true);
+  };
+
+  const handleEditClick = (app) => {
+    setSelectedApp(app);
+    setEditApp({
+      company_name: app.company_name,
+      role: app.role,
+      location: app.location || "",
+      status: app.status,
+    });
+    setShowEditModal(true);
+  };
+
+  const handleUpdateApplication = async (e) => {
+    e.preventDefault();
+    try {
+      await api.put(`/applications/${selectedApp.id}`, editApp);
+      alert("✅ Application updated successfully!");
+      setShowEditModal(false);
+      setSelectedApp(null);
+      fetchApplications();
+    } catch (err) {
+      console.error("Error updating application:", err);
+      alert("❌ Failed to update application");
+    }
   };
 
   return (
@@ -229,7 +269,7 @@ function ApplicationTracker() {
                     </span>
                   </td>
                   <td>
-                    <button className="btn-view">View Details</button>
+                    <button className="btn-view" onClick={() => handleViewDetails(app)}>View Details</button>
                   </td>
                 </tr>
               ))}
@@ -237,6 +277,108 @@ function ApplicationTracker() {
           </table>
         )}
       </div>
+
+      {/* View Details Modal */}
+      {showDetailsModal && selectedApp && (
+        <div className="modal-overlay" onClick={() => setShowDetailsModal(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Application Details</h3>
+              <button className="btn-close" onClick={() => setShowDetailsModal(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              <div className="detail-row">
+                <span className="detail-label">Company Name:</span>
+                <span className="detail-value">{selectedApp.company_name}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Role/Position:</span>
+                <span className="detail-value">{selectedApp.role}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Location:</span>
+                <span className="detail-value">{selectedApp.location || "N/A"}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Applied Date:</span>
+                <span className="detail-value">{new Date(selectedApp.applied_date).toLocaleDateString()}</span>
+              </div>
+              <div className="detail-row">
+                <span className="detail-label">Status:</span>
+                <span
+                  className="status-badge"
+                  style={{ background: getStatusColor(selectedApp.status) }}
+                >
+                  {getStatusIcon(selectedApp.status)} {selectedApp.status}
+                </span>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn-edit" onClick={() => {
+                setShowDetailsModal(false);
+                handleEditClick(selectedApp);
+              }}>
+                Edit Application
+              </button>
+              <button className="btn-cancel" onClick={() => setShowDetailsModal(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Modal */}
+      {showEditModal && selectedApp && (
+        <div className="modal-overlay" onClick={() => setShowEditModal(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Edit Application</h3>
+              <button className="btn-close" onClick={() => setShowEditModal(false)}>×</button>
+            </div>
+            <form onSubmit={handleUpdateApplication}>
+              <div className="modal-body">
+                <div className="form-row">
+                  <input
+                    type="text"
+                    placeholder="Company Name *"
+                    value={editApp.company_name}
+                    onChange={(e) => setEditApp({ ...editApp, company_name: e.target.value })}
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="Role/Position *"
+                    value={editApp.role}
+                    onChange={(e) => setEditApp({ ...editApp, role: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    placeholder="Location"
+                    value={editApp.location}
+                    onChange={(e) => setEditApp({ ...editApp, location: e.target.value })}
+                  />
+                  <select
+                    value={editApp.status}
+                    onChange={(e) => setEditApp({ ...editApp, status: e.target.value })}
+                  >
+                    <option value="applied">Applied</option>
+                    <option value="shortlisted">Shortlisted</option>
+                    <option value="interview">Interview</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="selected">Selected</option>
+                  </select>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="submit" className="btn-submit">Save Changes</button>
+                <button type="button" className="btn-cancel" onClick={() => setShowEditModal(false)}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Summary Stats */}
       <div className="tracker-summary">

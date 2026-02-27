@@ -1100,6 +1100,75 @@ app.get("/student/dashboard-stats/:studentId", async (req, res) => {
 });
 
 // ===== APPLICATIONS =====
+
+// Helper function to sync application data with placement tracking
+async function syncApplicationToPlacement(student_id, company_name, status) {
+  try {
+    // Get all applications for this student
+    const allApps = await pool.query(
+      "SELECT * FROM applications WHERE student_id=$1",
+      [student_id]
+    );
+    
+    const applications = allApps.rows;
+    const totalApplications = applications.length;
+    
+    // Determine current status based on applications
+    let currentStatus = 'Not Applied';
+    if (totalApplications > 0) {
+      const selectedCount = applications.filter(a => a.status === 'selected').length;
+      const interviewCount = applications.filter(a => a.status === 'interview').length;
+      const shortlistedCount = applications.filter(a => a.status === 'shortlisted').length;
+      
+      if (selectedCount > 0) {
+        currentStatus = 'Placed';
+      } else if (interviewCount > 0) {
+        currentStatus = 'Interview';
+      } else if (shortlistedCount > 0) {
+        currentStatus = 'Shortlisted';
+      } else {
+        currentStatus = 'Applied';
+      }
+    }
+    
+    // Check if student_placements record exists
+    const existing = await pool.query(
+      "SELECT * FROM student_placements WHERE student_id=$1",
+      [student_id]
+    );
+    
+    if (existing.rows.length > 0) {
+      // Update ONLY current_status - do not touch other fields
+      await pool.query(
+        `UPDATE student_placements SET 
+          current_status=$1,
+          updated_at=CURRENT_TIMESTAMP
+        WHERE student_id=$2`,
+        [currentStatus, student_id]
+      );
+    } else {
+      // Create new record with minimal data - only set current_status
+      const studentProfile = await pool.query(
+        "SELECT pass_out_year FROM profile WHERE id=$1",
+        [student_id]
+      );
+      const graduationYear = studentProfile.rows[0]?.pass_out_year || new Date().getFullYear();
+      
+      await pool.query(
+        `INSERT INTO student_placements 
+          (student_id, current_status, graduation_year, eligibility_status)
+         VALUES ($1, $2, $3, $4)`,
+        [student_id, currentStatus, graduationYear, 'Eligible']
+      );
+    }
+    
+    console.log(`✅ Synced status for student ${student_id}: ${currentStatus}`);
+  } catch (err) {
+    console.error("Sync error:", err);
+    // Don't throw - allow the application to be created even if sync fails
+  }
+}
+
 app.get("/applications/:studentId", async (req, res) => {
   try {
     const { studentId } = req.params;
@@ -1118,14 +1187,56 @@ app.post("/applications", async (req, res) => {
   try {
     const { student_id, company_name, role, location, status } = req.body;
     if (!student_id || !company_name || !role) return res.status(400).json({ error: "Missing required fields" });
+    
+    // Check for duplicate application
+    const duplicate = await pool.query(
+      "SELECT * FROM applications WHERE student_id=$1 AND company_name=$2 AND role=$3",
+      [student_id, company_name, role]
+    );
+    
+    if (duplicate.rows.length > 0) {
+      return res.status(400).json({ error: "You have already applied to this position" });
+    }
+    
     const result = await pool.query(
-      `INSERT INTO applications (student_id, company_name, role, location, status) VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO applications (student_id, company_name, role, location, status) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
       [student_id, company_name, role, location || null, status || 'applied']
     );
-    res.json({ id: result.lastID, student_id, company_name, role, location, status: status || 'applied' });
+    
+    // Sync with placement tracking system
+    await syncApplicationToPlacement(student_id, company_name, status || 'applied');
+    
+    res.json({ id: result.rows[0].id, student_id, company_name, role, location, status: status || 'applied' });
   } catch (err) {
     console.error("Create application error:", err);
     res.status(500).json({ error: err.message || "Failed to create application" });
+  }
+});
+
+app.put("/applications/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { company_name, role, location, status } = req.body;
+    if (!company_name || !role) return res.status(400).json({ error: "Missing required fields" });
+    
+    // Get student_id from existing application
+    const existing = await pool.query("SELECT student_id FROM applications WHERE id=$1", [id]);
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: "Application not found" });
+    }
+    
+    await pool.query(
+      `UPDATE applications SET company_name=$1, role=$2, location=$3, status=$4 WHERE id=$5`,
+      [company_name, role, location || null, status, id]
+    );
+    
+    // Sync status update with placement tracking
+    await syncApplicationToPlacement(existing.rows[0].student_id, company_name, status);
+    
+    res.json({ id, company_name, role, location, status });
+  } catch (err) {
+    console.error("Update application error:", err);
+    res.status(500).json({ error: err.message || "Failed to update application" });
   }
 });
 
@@ -1500,7 +1611,22 @@ app.get("/placement/tracking/:collegeId", async (req, res) => {
     query += ` ORDER BY p.name`;
 
     const result = await pool.query(query, params);
-    res.json(result.rows);
+    
+    // Enrich with application details
+    const enrichedData = await Promise.all(result.rows.map(async (student) => {
+      const apps = await pool.query(
+        "SELECT company_name, role, status, applied_date FROM applications WHERE student_id=$1 ORDER BY applied_date DESC",
+        [student.id]
+      );
+      
+      return {
+        ...student,
+        applications: apps.rows,
+        companies_list: apps.rows.map(a => `${a.company_name} (${a.status})`).join(', ')
+      };
+    }));
+    
+    res.json(enrichedData);
   } catch (err) {
     console.error("Placement tracking error:", err);
     res.status(500).json({ error: err.message });

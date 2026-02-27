@@ -6,6 +6,8 @@ function StudentInfo() {
   const [students, setStudents] = useState([]);
   const [filteredStudents, setFilteredStudents] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
   const user = JSON.parse(localStorage.getItem("user") || "{}");
 
   useEffect(() => {
@@ -28,11 +30,41 @@ function StudentInfo() {
   const fetchStudents = async () => {
     try {
       const response = await api.get(`/students?college=${user.college}`);
-      setStudents(response.data);
-      setFilteredStudents(response.data);
+      // Enrich with application data
+      const enrichedStudents = await Promise.all(response.data.map(async (student) => {
+        try {
+          const appsResponse = await api.get(`/applications/${student.id}`);
+          return {
+            ...student,
+            applications: appsResponse.data,
+            totalApplications: appsResponse.data.length,
+            companiesList: appsResponse.data.map(a => a.company_name).join(', ')
+          };
+        } catch {
+          return { ...student, applications: [], totalApplications: 0, companiesList: 'None' };
+        }
+      }));
+      setStudents(enrichedStudents);
+      setFilteredStudents(enrichedStudents);
     } catch (err) {
       console.error("Error fetching students:", err);
     }
+  };
+
+  const handleViewApplications = (student) => {
+    setSelectedStudent(student);
+    setShowDetailsModal(true);
+  };
+
+  const getStatusColor = (status) => {
+    const colors = {
+      applied: "#007bff",
+      shortlisted: "#ffc107",
+      interview: "#ff9800",
+      rejected: "#dc3545",
+      selected: "#28a745",
+    };
+    return colors[status] || "#6c757d";
   };
 
   return (
@@ -65,10 +97,11 @@ function StudentInfo() {
                 <th>ID</th>
                 <th>Name</th>
                 <th>Email</th>
-                <th>College</th>
+                <th>Department</th>
                 <th>Pass Out Year</th>
-                <th>Login Count</th>
-                <th>Registered On</th>
+                <th>Applications</th>
+                <th>Companies Applied</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -77,16 +110,70 @@ function StudentInfo() {
                   <td>{student.id}</td>
                   <td>{student.name}</td>
                   <td>{student.email}</td>
-                  <td>{student.college || "N/A"}</td>
+                  <td>{student.department || "N/A"}</td>
                   <td>{student.pass_out_year || "N/A"}</td>
-                  <td>{student.login_count || 0}</td>
-                  <td>{new Date(student.created_at).toLocaleDateString()}</td>
+                  <td>{student.totalApplications || 0}</td>
+                  <td>
+                    <div className="companies-preview" title={student.companiesList}>
+                      {student.companiesList || "None"}
+                    </div>
+                  </td>
+                  <td>
+                    <button 
+                      className="view-apps-btn" 
+                      onClick={() => handleViewApplications(student)}
+                      disabled={!student.applications || student.applications.length === 0}
+                    >
+                      View Details
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </div>
+
+      {/* Application Details Modal */}
+      {showDetailsModal && selectedStudent && (
+        <div className="modal-overlay" onClick={() => setShowDetailsModal(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>{selectedStudent.name}'s Applications</h3>
+              <button className="btn-close" onClick={() => setShowDetailsModal(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              {selectedStudent.applications && selectedStudent.applications.length > 0 ? (
+                <div className="applications-list">
+                  {selectedStudent.applications.map((app, index) => (
+                    <div key={index} className="application-item">
+                      <div className="app-header">
+                        <h4>{app.company_name}</h4>
+                        <span 
+                          className="status-badge"
+                          style={{ background: getStatusColor(app.status) }}
+                        >
+                          {app.status}
+                        </span>
+                      </div>
+                      <div className="app-details">
+                        <p><strong>Role:</strong> {app.role}</p>
+                        <p><strong>Location:</strong> {app.location || "N/A"}</p>
+                        <p><strong>Applied Date:</strong> {new Date(app.applied_date).toLocaleDateString()}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="no-applications">No applications yet</p>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button className="btn-cancel" onClick={() => setShowDetailsModal(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
